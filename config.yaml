@@ -1,0 +1,43 @@
+# 暴雨频率分析配置文件
+
+# 数据输入配置
+data:
+  # Excel列索引(0-based)
+  time_column: 0      # 时间列
+  value_column: 1     # 降雨量列
+
+# 数据质量控制
+quality_control:
+  missing_threshold: 0.10        # 缺测率阈值(10%)
+  outlier_method: '3sigma'       # 异常值检测方法: 3sigma, iqr, isolation, all
+  interpolation: 'linear'        # 插补方法: linear, spline, forward_fill
+
+# 水文年度划分
+water_year:
+  start_month: 1    # 水文年度起始月份(1=1月,5=5月)
+  start_day: 1      # 水文年度起始日
+
+# 频率分析参数
+analysis:
+  durations: [24, 72, 168]                    # 分析历时(小时): 1日、3日、7日
+  design_frequencies: [0.01, 0.02, 0.05, 0.10]  # 设计频率: 1%, 2%, 5%, 10%
+  cs_cv_ratio: 3.5                            # Cs/Cv比值(经验关系)
+
+# 分布参数
+distribution:
+  type: 'pearson3'              # 分布类型: pearson3
+  parameter_method: 'moments'   # 参数估计方法: moments(矩法), empirical(经验关系)
+
+  # 拟合检验阈值
+  goodness_threshold:
+    R_min: 0.98                 # 相关系数最小值
+    RMSE_percent_max: 10.0      # 相对均方根误差最大值(%)
+
+# 输出设置
+output:
+  output_dir: './results'       # 输出目录
+  save_figures: true            # 是否保存图件
+  figure_format: 'png'          # 图件格式: png, jpg, pdf, svg
+  save_tables: true             # 是否保存表格
+  table_format: 'xlsx'          # 表格格式: xlsx, csv
+  generate_report: true         # 是否生成技术报告

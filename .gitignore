@@ -1,0 +1,58 @@
+# Python缓存
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+dist/
+*.egg-info/
+
+# 虚拟环境
+venv/
+env/
+ENV/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# 数据文件
+*.xlsx
+*.xls
+*.csv
+!test/test_rainfall_data.xlsx
+!example_data.xlsx
+
+# 输出目录
+results/
+example_results/
+output/
+test/results/
+test/results_new/
+
+# 日志
+*.log
+analysis.log
+
+# 临时文件
+*.tmp
+*.temp
+.DS_Store
+Thumbs.db
+
+# 图件(可选,根据需求决定是否提交)
+# *.png
+# *.jpg
+# *.pdf
+
+# 报告(排除技术文档)
+# analysis_report.md
+# *.md (排除README等文档)
+
+# 测试生成文件
+# test/test_rainfall_data.xlsx (保留标准测试数据)
+# generate_test_data.py (如果需要保留测试脚本则删除此行)

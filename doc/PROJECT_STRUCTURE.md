@@ -7,7 +7,7 @@
 ## 实际目录结构
 
 ```
-频率分析/
+DesignStormAnalyzer/
 ├── main.py                           # 主程序入口 (位于根目录)
 ├── config.yaml                       # 配置文件
 ├── requirements.txt                  # 依赖包列表

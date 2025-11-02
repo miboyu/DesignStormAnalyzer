@@ -17,7 +17,11 @@ setup(
     description="基于逐小时降雨数据的场次暴雨频率分析算法",
     long_description=long_description,
     long_description_content_type="text/markdown",
-    url="https://github.com/miboyu/rainfall-frequency-analysis",
+    url="https://github.com/miboyu/DesignStormAnalyzer",
+    project_urls={
+        "Bug Reports": "https://github.com/miboyu/DesignStormAnalyzer/issues",
+        "Source": "https://github.com/miboyu/DesignStormAnalyzer",
+    },
     packages=find_packages(),
     include_package_data=True,
     classifiers=[
@@ -31,7 +35,7 @@ setup(
         "Intended Audience :: Science/Research",
         "Topic :: Scientific/Engineering :: Hydrology",
     ],
-    python_requires='>=3.8',
+    python_requires='>=3.8,<4.0',
     install_requires=[
         'numpy>=1.21.0',
         'scipy>=1.7.0',

@@ -116,31 +116,6 @@ def setup_chinese_font():
 
     logger.info("中文字体配置完成")
 
-def test_chinese_display():
-    """测试中文字体显示是否正常"""
-    try:
-        import matplotlib.pyplot as plt
-        fig, ax = plt.subplots(figsize=(1, 1))
-        ax.text(0.5, 0.5, '测试中文', ha='center', va='center')
-        ax.set_xlim(0, 1)
-        ax.set_ylim(0, 1)
-        ax.axis('off')
-
-        # 保存到临时文件
-        import tempfile
-        import os
-        temp_file = tempfile.mktemp(suffix='.png')
-        plt.savefig(temp_file, dpi=50, bbox_inches='tight')
-        plt.close()
-
-        # 删除临时文件
-        if os.path.exists(temp_file):
-            os.remove(temp_file)
-
-        return True
-    except Exception as e:
-        logger.error(f"中文字体测试失败: {e}")
-        return False
 
 # 自动设置字体
 if __name__ != '__main__':

@@ -8,6 +8,7 @@ import numpy as np
 import pandas as pd
 from datetime import datetime, timedelta
 from pathlib import Path
+from typing import List, Dict, Any, Optional, Union
 import logging
 
 
@@ -17,18 +18,19 @@ logger = logging.getLogger(__name__)
 class RainfallSeries:
     """降雨序列数据容器"""
 
-    def __init__(self):
-        self.timestamps = []  # 时间戳列表
-        self.values = np.array([])  # 降雨量数组(mm)
-        self.quality_flags = np.array([])  # 质量标记(0正常/1缺测/2异常)
-        self.metadata = {}  # 元数据
+    def __init__(self) -> None:
+        self.timestamps: List[datetime] = []  # 时间戳列表
+        self.values: np.ndarray = np.array([])  # 降雨量数组(mm)
+        self.quality_flags: np.ndarray = np.array([])  # 质量标记(0正常/1缺测/2异常)
+        self.metadata: Dict[str, Any] = {}  # 元数据
 
         # 质量控制结果
-        self.missing_segments = []
-        self.outliers = []
-        self.quality_report = {}
+        self.missing_segments: List[Dict[str, Any]] = []
+        self.outliers: List[Dict[str, Any]] = []
+        self.quality_report: Dict[str, float] = {}
 
-    def load_from_file(self, filepath, sheet_name=None, time_column=0, value_column=1):
+    def load_from_file(self, filepath: Union[str, Path], sheet_name: Optional[str] = None,
+                      time_column: int = 0, value_column: int = 1) -> 'RainfallSeries':
         """
         从Excel文件加载数据
 
@@ -182,7 +184,7 @@ class RainfallSeries:
         else:
             logger.error("❌ 数据质量: 不足,需补充监测或谨慎使用")
 
-    def detect_outliers(self, method='3sigma'):
+    def detect_outliers(self, method='3sigma', extreme_threshold=200.0):
         """
         异常值识别
 
@@ -190,6 +192,8 @@ class RainfallSeries:
         -----------
         method : str
             检测方法: '3sigma', 'iqr', 'isolation', 'all'
+        extreme_threshold : float
+            极端降雨阈值(mm/h)，用于物理异常值检测
         """
         logger.info(f"执行异常值检测(方法: {method})...")
 
@@ -204,7 +208,7 @@ class RainfallSeries:
             return
 
         # 1. 绝对阈值法
-        outliers_physical = self._detect_physical_outliers()
+        outliers_physical = self._detect_physical_outliers(extreme_threshold)
         self.outliers.extend(outliers_physical)
 
         # 2. 3σ准则
@@ -245,8 +249,14 @@ class RainfallSeries:
             for t, count in types.items():
                 logger.info(f"  {t}: {count} 个")
 
-    def _detect_physical_outliers(self):
-        """检测物理异常值(负值和超历史极值)"""
+    def _detect_physical_outliers(self, extreme_threshold=200.0):
+        """检测物理异常值(负值和超历史极值)
+
+        Parameters:
+        -----------
+        extreme_threshold : float
+            极端降雨阈值(mm/h)
+        """
         outliers = []
 
         # 负值检测
@@ -259,8 +269,7 @@ class RainfallSeries:
                 'type': 'negative'
             })
 
-        # 超历史极值(假设江南地区阈值为200 mm/h)
-        extreme_threshold = 200.0
+        # 超历史极值检测
         extreme_mask = self.values > extreme_threshold
         for idx in np.where(extreme_mask)[0]:
             outliers.append({
@@ -353,7 +362,7 @@ class RainfallSeries:
         elif method == 'spline':
             series_interpolated = series.interpolate(method='spline', order=3, limit=48)
         elif method == 'forward_fill':
-            series_interpolated = series.fillna(method='ffill', limit=6)
+            series_interpolated = series.ffill(limit=6)
         else:
             logger.warning(f"未知插补方法: {method},使用linear")
             series_interpolated = series.interpolate(method='linear', limit=48)

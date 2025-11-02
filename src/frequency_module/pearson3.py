@@ -2,11 +2,16 @@
 # -*- coding: utf-8 -*-
 """
 P-III型分布模型
+
+注意：
+- 当前模比系数表中Cs值范围限制为0.0-4.0
+- 如需支持更大范围的Cs值，需要扩展模比系数表
+- 对于超出范围的Cs值，系统会自动截断到最接近的边界值
 """
 
 import numpy as np
 import logging
-from scipy import interpolate
+from scipy import interpolate, stats
 
 logger = logging.getLogger(__name__)
 
@@ -67,7 +72,7 @@ class Pearson3Distribution:
             'phi_matrix': phi_matrix
         }
 
-    def fit(self, data, cs_cv_ratio=3.5, method='moments'):
+    def fit(self, data, cs_cv_ratio=3.5, method='moments', X=None, Cv=None, Cs=None):
         """
         参数估计
 
@@ -79,6 +84,12 @@ class Pearson3Distribution:
             Cs/Cv比值
         method : str
             参数估计方法
+        X : float, optional
+            手动设置的位置参数(均值)
+        Cv : float, optional
+            手动设置的变差系数
+        Cs : float, optional
+            手动设置的偏态系数
         """
         if len(data) == 0:
             raise ValueError("数据为空,无法拟合!")
@@ -92,28 +103,57 @@ class Pearson3Distribution:
             logger.warning(f"⚠️ 数据点数量不足({n}个)，使用经验关系法进行参数估计")
             method = 'empirical'
 
-        # 一阶矩(均值)
-        self.mean = np.mean(data)
+        # 检查是否手动设置参数
+        manual_params = [X, Cv, Cs]
+        manual_params = [p for p in manual_params if p is not None]
 
-        if self.mean == 0:
-            raise ValueError("数据均值为0，无法计算变差系数")
+        if manual_params:
+            logger.info(f"使用手动设置参数: {manual_params}")
 
-        # 二阶中心矩(方差和标准差)
-        self.std = np.std(data, ddof=1) if n > 1 else 0.0
-
-        # 变差系数 (避免除零错误)
-        self.cv = self.std / self.mean if self.std > 0 else 0.01
-
-        # 偏态系数
-        if method == 'moments' and n >= 3:
-            # 直接计算三阶矩，需要至少3个数据点
-            if self.std > 0:
-                self.cs = (n / ((n-1) * (n-2))) * np.sum((data - self.mean)**3) / (self.std**3)
+            # 使用手动设置的参数
+            if X is not None:
+                self.mean = X
             else:
-                self.cs = cs_cv_ratio * self.cv  # 标准差为0时使用经验关系
+                self.mean = np.mean(data)
+
+            if Cv is not None:
+                self.cv = Cv
+                # 根据Cv反推标准差
+                self.std = self.cv * self.mean
+            else:
+                # 二阶中心矩(方差和标准差)
+                self.std = np.std(data, ddof=1) if n > 1 else 0.0
+                self.cv = self.std / self.mean if self.std > 0 else 0.01
+
+            if Cs is not None:
+                self.cs = Cs
+            else:
+                # 如果没有设置Cs，使用经验关系
+                self.cs = cs_cv_ratio * self.cv
         else:
-            # 经验关系或样本容量不足时使用经验关系
-            self.cs = cs_cv_ratio * self.cv
+            # 原有的自动计算逻辑
+            # 一阶矩(均值)
+            self.mean = np.mean(data)
+
+            if self.mean == 0:
+                raise ValueError("数据均值为0，无法计算变差系数")
+
+            # 二阶中心矩(方差和标准差)
+            self.std = np.std(data, ddof=1) if n > 1 else 0.0
+
+            # 变差系数 (避免除零错误)
+            self.cv = self.std / self.mean if self.std > 0 else 0.01
+
+            # 偏态系数
+            if method == 'moments' and n >= 3:
+                # 直接计算三阶矩，需要至少3个数据点
+                if self.std > 0:
+                    self.cs = (n / ((n-1) * (n-2))) * np.sum((data - self.mean)**3) / (self.std**3)
+                else:
+                    self.cs = cs_cv_ratio * self.cv  # 标准差为0时使用经验关系
+            else:
+                # 经验关系或样本容量不足时使用经验关系
+                self.cs = cs_cv_ratio * self.cv
 
         logger.info(
             f"参数估计完成: 均值={self.mean:.2f}, "
@@ -189,11 +229,29 @@ class Pearson3Distribution:
         if self.mean is None or self.cv is None or self.cs is None:
             raise ValueError("分布未拟合,请先调用fit()方法!")
 
-        # 获取模比系数
-        phi_p = self.get_phi(P)
+        # 使用直接计算方法（更平滑）
+        try:
+            # P-III分布转换为Gamma分布
+            # P-III分布参数转换
+            alpha = 4.0 / (self.cs ** 2)  # 形状参数
+            beta = (self.std * self.cs) / 2.0  # 尺度参数
+            x0 = self.mean - 2 * self.std / self.cs  # 位置参数
 
-        # 计算设计值: X_p = mean * (1 + Cv * Φ_p)
-        X_p = self.mean * (1 + self.cv * phi_p)
+            if beta <= 0:
+                # 如果参数不合理，回退到查表方法
+                phi_p = self.get_phi(P)
+                X_p = self.mean * (1 + self.cv * phi_p)
+            else:
+                # 使用Gamma分布的ppf函数（更精确平滑）
+                # 注意：P是超越概率，需要转换为累积概率
+                cumulative_p = 1 - P
+                gamma_p = stats.gamma.ppf(cumulative_p, alpha, loc=x0, scale=beta)
+                X_p = max(gamma_p, 0)  # 确保非负
+
+        except ValueError:
+            # 如果计算失败，回退到查表方法
+            phi_p = self.get_phi(P)
+            X_p = self.mean * (1 + self.cv * phi_p)
 
         return float(X_p)
 

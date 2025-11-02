@@ -1,8 +1,15 @@
-# 项目结构说明 (PROJECT_STRUCTURE)
+# DesignStormAnalyzer - 项目结构说明
 
-## 项目概述
+## 🏗️ 项目概述
 
-本项目是基于逐小时降雨数据的场次暴雨频率分析算法，采用"滑动时间窗口场次暴雨提取 + P-III型分布频率分析"的水文统计方法。相比传统的年最大值方法，场次暴雨排频能够提供更丰富的样本量和更符合实际排涝需求的统计分析。
+DesignStormAnalyzer 是一个专业的暴雨频率分析系统，实现了基于逐小时降雨数据的
+场次暴雨识别与频率分析。系统采用"**滑动时间窗口计算 + P-III型分布频率分析**"的
+先进水文统计方法，支持两种核心排频方法：
+
+- **🌧️ 场次最大值排频 (event_max)**：基于智能场次识别的频率分析
+- **📊 年最大值排频 (annual_max)**：基于滑动窗口年最大值的频率分析
+
+相比传统的单一方法，本系统能够提供更丰富的样本量和更符合实际需求的统计分析结果。
 
 ## 实际目录结构
 
@@ -25,7 +32,8 @@ DesignStormAnalyzer/
 │   │
 │   ├── extraction_module/            # 场次暴雨提取模块
 │   │   ├── __init__.py
-│   │   └── rainfall_event_analysis.py  # 场次暴雨分析器
+│   │   ├── rainfall_event_analysis.py  # 场次暴雨分析器
+│   │   └── sliding_window_data.py     # 滑动窗口数据容器
 │   │
 │   ├── frequency_module/             # 频率分析模块
 │   │   ├── __init__.py
@@ -53,8 +61,8 @@ DesignStormAnalyzer/
 │   ├── QUICK_START.md              # 快速开始指南
 │   ├── SUMMARY.md                  # 项目概述
 │   ├── USAGE.md                    # 详细使用说明
-│   ├── 暴雨场次识别与频率分析技术方案.md  # 技术方案文档
-│   └── 基于逐小时降雨数据的不同历时设计暴雨推求算法说明.md  # 算法说明文档
+│   ├── 暴雨频率分析系统技术方案.md  # 技术方案文档
+│   └── 暴雨频率分析算法详细说明.md  # 算法说明文档
 │
 └── example_data.xlsx                # 示例数据文件 (可选)
 ```
@@ -90,24 +98,31 @@ DesignStormAnalyzer/
   - 多重异常值检测（绝对阈值、3σ准则、孤立尖峰）
   - 智能缺测数据插补（线性、样条、前向填充）
 
-### 3. 场次暴雨提取模块 (`src/extraction_module/rainfall_event_analysis.py`)
-- **功能**: 基于滑动时间窗口的场次暴雨识别和分析
+### 3. 场次暴雨提取模块 (`src/extraction_module/`)
+#### 场次暴雨分析器 (`rainfall_event_analysis.py`)
+- **功能**: 核心场次暴雨识别与频率分析，支持两种排频方法
 - **主要类**:
-  - `RainfallEvent`: 暴雨场次序列容器
+  - `RainfallEvent`: 场次暴雨序列容器
   - `RainfallEventExtractor`: 场次暴雨提取器
-  - `FrequencyAnalyzer`: 频率分析器
+  - `FrequencyAnalyzer`: 频率分析器（支持双排频方法）
 - **核心方法**:
-  - `extract_rainfall_events()`: 基于降雨阈值和无雨间隔识别暴雨场次
-  - `calculate_sliding_cumulative()`: 计算多历时滑动窗口累计降雨量
-  - `extract_event_sequences()`: 提取不同历时的场次暴雨序列
-  - `perform_frequency_analysis()`: 执行P-III型分布频率分析
-- **工作流程**:
-  ```
-  1. 基于降雨阈值(0.1mm/h)和无雨间隔(6h)识别暴雨场次
-  2. 计算24h、72h、168h滑动窗口累计降雨量
-  3. 提取各历时的场次暴雨序列
-  4. 使用P-III型分布进行频率分析
-  ```
+  - `extract_event_max()`: 场次最大值排频数据提取
+  - `extract_annual_max_from_sliding_windows()`: 年最大值排频数据提取
+  - `fit_distributions()`: P-III型分布参数拟合
+  - `calculate_design_values()`: 设计暴雨值计算
+  - `get_sliding_sum_data()`: 获取滑动求和数据
+  - `get_sorted_sliding_data_by_duration()`: 获取排序累积雨量数据
+
+#### 滑动窗口数据容器 (`sliding_window_data.py`)
+- **功能**: 滑动窗口数据管理和年最大值提取
+- **主要类**:
+  - `SlidingWindowData`: 滑动窗口数据容器
+  - `SlidingWindowExtractor`: 滑动窗口数据提取器
+- **核心方法**:
+  - `extract_sliding_windows()`: 提取指定历时的滑动窗口数据
+  - `extract_annual_maximum()`: 从滑动窗口数据中提取年最大值
+  - `calculate_sliding_cumulative()`: 计算滑动累计降雨量
+  - `get_statistics()`: 获取统计信息
 
 ### 4. 频率分析模块 (`src/frequency_module/pearson3.py`)
 - **功能**: P-III型分布参数估计和频率计算
@@ -161,32 +176,51 @@ FrequencyAnalyzer频率分析(P-III型分布) → OutputManager成果输出 → 
 YAML格式配置文件，包含系统的主要参数：
 
 ```yaml
-# 分析历时(小时)
-analysis:
-  durations: [24, 72, 168]  # 1日、3日、7日
-
-# 设计频率
-design_frequencies: [0.01, 0.02, 0.05, 0.10]  # 1%, 2%, 5%, 10%
-
-# 水文年度起始
-water_year:
-  start_month: 1  # 1=自然年度, 5=水文年度(5月1日起)
-  start_day: 1
-
-# Cs/Cv比值
-cs_cv_ratio: 3.5  # 《规范》推荐值
+# 数据输入配置
+data:
+  time_column: 0      # 时间列
+  value_column: 1     # 降雨量列
 
 # 质量控制
 quality_control:
-  missing_threshold: 0.10  # 缺测率阈值10%
-  outlier_method: '3sigma'  # 异常值检测方法
-  interpolation: 'linear'   # 插补方法
+  missing_threshold: 0.10        # 缺测率阈值(10%)
+  outlier_method: '3sigma'       # 异常值检测方法
+  interpolation: 'linear'        # 插补方法
+  extreme_threshold: 200.0       # 极端降雨阈值(mm/h)
 
-# 场次识别参数
-event_extraction:
-  min_rainfall_threshold: 0.1  # 最小降雨阈值(mm/h)
-  min_dry_hours: 6             # 最小无雨间隔(小时)
-  min_event_duration: 3        # 最小场次历时(小时)
+# 水文年度划分
+water_year:
+  start_month: 1    # 水文年度起始月份
+  start_day: 1      # 水文年度起始日
+
+# 频率分析参数
+analysis:
+  durations: [24, 72, 168]                    # 分析历时(小时)
+  design_frequencies: [0.01, 0.02, 0.05, 0.10]  # 设计频率
+  cs_cv_ratio: 4.0                            # Cs/Cv比值
+  frequency_method: 'annual_max'              # 排频方法
+
+# 分布参数
+distribution:
+  type: 'pearson3'              # 分布类型
+  parameter_method: 'moments'   # 参数估计方法
+  goodness_threshold:
+    R_min: 0.98                 # 相关系数最小值
+    RMSE_percent_max: 10.0      # 相对均方根误差最大值(%)
+
+# 日志配置
+logging:
+  level: 'INFO'                 # 日志级别
+  format: '%(asctime)s - %(name)s - %(levelname)s - %(message)s'
+
+# 输出设置
+output:
+  output_dir: './results'       # 输出目录
+  save_figures: true            # 是否保存图件
+  figure_format: 'png'          # 图件格式
+  save_tables: true             # 是否保存表格
+  table_format: 'xlsx'          # 表格格式
+  generate_report: true         # 是否生成技术报告
 ```
 
 ### `requirements.txt`
@@ -301,19 +335,29 @@ event_extraction:
 ## 版本信息
 
 ### 当前版本
-- **版本号**: v2.0.0
-- **发布日期**: 2025-11-01
-- **主要特性**: 场次暴雨排频方法完整实现
+- **版本号**: v2.1
+- **发布日期**: 2025-11-02
+- **主要特性**: 双排频方法 + 代码质量提升
 
 ### 版本历史
-- **v2.0.0 (2025-11-01)**: 场次暴雨排频方法重大更新
-  - 替换年最大值法为场次暴雨排频
-  - 实现滑动时间窗口场次提取
-  - 模块化代码重构 (src/目录结构)
-  - 跨平台中文字体支持
-  - 完整测试环境提供
+- **v2.1 (2025-11-02)** - 代码质量提升版本
+  - ✅ **代码质量**: 添加完整的类型提示和文档字符串
+  - ✅ **配置优化**: 物理阈值和日志级别支持配置化
+  - ✅ **错误处理**: 增强Excel文件检查和配置验证
+  - ✅ **现代化**: 修复已弃用的API调用，提升代码健壮性
+  - ✅ **类型安全**: 使用typing模块，提升代码可维护性
+  - ✅ **配置完善**: 添加完整的配置验证机制
 
-- **v1.0.0 (2025-01-31)**: 初始版本
+- **v2.0 (2025-11-01)** - 双排频方法版本
+  - ✅ **重大更新**: 支持event_max和annual_max两种排频方法
+  - ✅ **滑动窗口**: 统一使用滑动窗口进行累计降雨量计算
+  - ✅ **模块分离**: 场次暴雨提取和滑动窗口数据分离
+  - ✅ **结构重构**: 代码组织更清晰，采用src/目录结构
+  - ✅ **功能增强**: 自动记录场次起止时间、持续时间等详细信息
+  - ✅ **字体支持**: 解决中文图表显示问题
+  - ✅ **测试完善**: 提供完整的测试脚本和数据
+
+- **v1.0 (2025-01-31)** - 初始版本
   - 基于年最大值的频率分析功能
   - P-III型分布参数估计
   - 基础可视化输出
@@ -327,6 +371,6 @@ event_extraction:
 ---
 
 **文档维护**: 本文档随项目更新同步维护
-**最后更新**: 2025-11-01
-**版本**: v2.0.0 (场次暴雨排频方法)
+**最后更新**: 2025-11-02
+**版本**: v2.1 (代码质量提升版本)
 **状态**: 生产就绪 ✅

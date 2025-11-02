@@ -116,29 +116,26 @@ python generate_test_data.py
 # 分析历时(小时)
 analysis:
   durations: [24, 72, 168]  # 1日、3日、7日
-
-# 设计频率
-design_frequencies: [0.01, 0.02, 0.05, 0.10]  # 1%, 2%, 5%, 10%
+  design_frequencies: [0.01, 0.02, 0.05, 0.10]  # 1%, 2%, 5%, 10%
+  cs_cv_ratio: 3.5  # Cs/Cv比值 (v2.1调整)
+  frequency_method: 'annual_max'  # 排频方法: 'event_max'或'annual_max'
 
 # 水文年度起始
 water_year:
   start_month: 1  # 1=自然年度, 5=水文年度(5月1日起)
   start_day: 1
 
-# Cs/Cv比值
-cs_cv_ratio: 3.5  # 《规范》推荐值
-
 # 质量控制
 quality_control:
   missing_threshold: 0.10  # 缺测率阈值10%
   outlier_method: '3sigma'  # 异常值检测方法
   interpolation: 'linear'   # 插补方法
+  extreme_threshold: 200.0  # 极端降雨阈值(mm/h) - v2.1新增
 
-# 场次识别参数
-event_extraction:
-  min_rainfall_threshold: 0.1  # 最小降雨阈值(mm/h)
-  min_dry_hours: 6             # 最小无雨间隔(小时)
-  min_event_duration: 3        # 最小场次历时(小时)
+# 日志配置 - v2.1新增
+logging:
+  level: 'INFO'  # 日志级别: DEBUG, INFO, WARNING, ERROR
+  format: '%(asctime)s - %(name)s - %(levelname)s - %(message)s'
 ```
 
 ---
@@ -158,13 +155,11 @@ pip install --upgrade pip
 pip install -r requirements.txt
 ```
 
-**Q: 场次暴雨识别结果太少?**
+**Q: event_max方法识别场次太少?**
 ```yaml
-# 调整 config.yaml 中的参数
-event_extraction:
-  min_rainfall_threshold: 0.05  # 降低阈值至0.05mm/h
-  min_dry_hours: 12             # 增加无雨间隔至12小时
-  min_event_duration: 1         # 降低最小场次历时至1小时
+# 调整 config.yaml 中的方法
+analysis:
+  frequency_method: 'event_max'  # 切换到场次最大值方法
 ```
 
 **Q: 拟合检验不通过?**
@@ -180,22 +175,29 @@ quality_control:
 - 程序已内置跨平台中文字体配置，应该自动解决
 - 如果仍有问题，请检查系统是否安装了中文字体
 
-**Q: 场次数量不足?**
+**Q: 样本数量不足?**
 - 确保数据长度≥30年
 - 检查数据质量，缺测率应<10%
-- 适当降低场次识别阈值
+- 尝试切换排频方法(event_max通常提供更多样本)
 
 ---
 
-## 场次暴雨排频方法说明
+## 暴雨排频方法说明
 
-本系统采用场次暴雨排频方法，相比传统年最大值法：
+本系统支持两种排频方法：
 
-### 优势
+### event_max (场次最大值排频)
+相比传统年最大值法的优势：
 1. **样本更充分**：从30年数据中获得1,408个场次样本，而年最大值法仅30个样本
 2. **统计更可靠**：样本量增加47倍，显著提高频率估计精度
 3. **适用性更强**：更符合排涝工程的实际运行情况
 4. **物理意义明确**：基于暴雨过程的自然特性和连续性
+
+### annual_max (年最大值排频)
+符合规范要求的方法：
+1. **规范符合**：严格遵循水利水电工程设计洪水计算规范
+2. **样本独立**：每年只取一个最大值，确保样本独立性
+3. **工程接受**：工程设计中广泛应用，接受度高
 
 ### 场次识别标准
 - 降雨阈值：> 0.1 mm/h
@@ -217,8 +219,8 @@ quality_control:
 - 📘 **USAGE.md** - 详细使用指南和参数说明
 - 📚 **PROJECT_STRUCTURE.md** - 技术架构和模块说明
 - 📋 **SUMMARY.md** - 项目总结和方法论对比
-- 🔧 **暴雨场次识别与频率分析技术方案.md** - 技术方案文档
-- 📊 **基于逐小时降雨数据的不同历时设计暴雨推求算法说明.md** - 算法说明文档
+- 🔧 **暴雨频率分析系统技术方案.md** - 技术方案文档
+- 📊 **暴雨频率分析算法详细说明.md** - 算法说明文档
 
 ---
 
@@ -272,6 +274,6 @@ P-III型分布频率分析 → 设计值推求 → 成果输出(表格+图件+�
 
 ---
 
-**最后更新**: 2025-11-01
-**版本**: v2.0.0 (场次暴雨排频方法)
+**最后更新**: 2025-11-02
+**版本**: v2.1 (代码质量提升版本)
 **状态**: 生产就绪 ✅

@@ -10,6 +10,7 @@ import pandas as pd
 import logging
 from datetime import timedelta
 from ..frequency_module.pearson3 import Pearson3Distribution
+from .sliding_window_data import SlidingWindowExtractor, SlidingWindowData
 
 logger = logging.getLogger(__name__)
 
@@ -62,44 +63,7 @@ class RainfallEvent:
 
         return empirical_freq
 
-    def find_closest_to(self, target_value):
-        """
-        查找最接近目标值的历史场次
-
-        Parameters:
-        -----------
-        target_value : float
-            目标雨量值
-
-        Returns:
-        --------
-        dict
-            最接近的场次信息
-        """
-        if len(self.values) == 0:
-            return None
-
-        # 计算差值
-        diffs = np.abs(self.values - target_value)
-        min_idx = np.argmin(diffs)
-
-        diff_percent = (self.values[min_idx] - target_value) / target_value * 100
-
-        event = self.events[min_idx]
-        return {
-            'event_index': min_idx,  # 添加场次索引
-            'start_time': event['start_time'],
-            'end_time': event['end_time'],
-            'max_time': event['max_time'],
-            'value': float(self.values[min_idx]),
-            'cumulative_rainfall': float(self.values[min_idx]),  # 累计降雨量
-            'duration_hours': event['duration_hours'],
-            'max_rainfall': event['max_rainfall'],
-            'avg_intensity': event['avg_intensity'],
-            'diff': float(diffs[min_idx]),
-            'diff_percent': float(diff_percent)
-        }
-
+    
 
 class RainfallEventExtractor:
     """暴雨场次提取器"""
@@ -269,12 +233,14 @@ class FrequencyAnalyzer:
         self.rainfall_data = rainfall_data
         self.durations = durations
         self.rainfall_events = {}  # {duration: RainfallEvent}
+        self.sliding_windows = {}  # {duration: SlidingWindowData} - 年最大值数据
+        self.all_sliding_windows = {}  # {duration: SlidingWindowData} - 完整滑动窗口数据
         self.distributions = {}  # {duration: Pearson3Distribution}
         self.water_years = []
 
-    def extract_annual_maximum(self, water_year_start=(1, 1)):
+    def extract_event_max(self, water_year_start=(1, 1)):
         """
-        提取暴雨场次（保持接口兼容性，实际执行场次排频）
+        提取场次最大值排频数据
 
         Parameters:
         -----------
@@ -315,7 +281,67 @@ class FrequencyAnalyzer:
                 f"均值={np.mean(rainfall_values):.1f}mm"
             )
 
-    def fit_distributions(self, cs_cv_ratio=3.5, method='moments'):
+    def extract_annual_max_from_sliding_windows(self, water_year_start=(1, 1)):
+        """
+        提取年最大值排频数据（年最大值排频方法）
+
+        Parameters:
+        -----------
+        water_year_start : tuple
+            水文年度起始(month, day)
+        """
+        logger.info("="*80)
+        logger.info("开始提取年最大值数据")
+        logger.info("="*80)
+
+        # 初始化滑动窗口提取器
+        extractor = SlidingWindowExtractor()
+
+        # 对每个历时提取滑动窗口数据
+        for duration in self.durations:
+            # 首先提取所有滑动窗口数据
+            sliding_data = extractor.extract_sliding_windows(self.rainfall_data, duration)
+
+            if len(sliding_data.values) == 0:
+                logger.warning(f"⚠️ {duration}h 历时无有效滑动窗口数据!")
+                continue
+
+            # 保存完整的滑动窗口数据
+            self.all_sliding_windows[duration] = sliding_data
+
+            # 然后从滑动窗口数据中提取年最大值
+            annual_max_data = sliding_data.extract_annual_maximum(water_year_start)
+
+            if len(annual_max_data) == 0:
+                logger.warning(f"⚠️ {duration}h 历时无有效年最大值数据!")
+                continue
+
+            # 创建新的SlidingWindowData对象，只包含年最大值
+            annual_max_sliding_data = SlidingWindowData(duration)
+            annual_max_values = [item['max_value'] for item in annual_max_data]
+            annual_max_timestamps = [item['center_time'] for item in annual_max_data]
+            annual_max_start_times = [item['start_time'] for item in annual_max_data]
+            annual_max_end_times = [item['end_time'] for item in annual_max_data]
+
+            annual_max_sliding_data.set_data(
+                annual_max_values,
+                annual_max_timestamps,
+                annual_max_start_times,
+                annual_max_end_times
+            )
+
+            self.sliding_windows[duration] = annual_max_sliding_data
+
+            # 计算统计信息
+            stats = annual_max_sliding_data.get_statistics()
+            logger.info(
+                f"{duration}h 年最大值: "
+                f"年数={stats['count']}, "
+                f"最大值={stats['max']:.1f}mm, "
+                f"均值={stats['mean']:.1f}mm"
+            )
+
+    def fit_distributions(self, cs_cv_ratio=3.5, method='moments', distribution_params=None, frequency_method='event_based'):
         """
         拟合P-III分布
 
@@ -325,44 +351,139 @@ class FrequencyAnalyzer:
             Cs/Cv比值
         method : str
             参数估计方法
+        distribution_params : dict, optional
+            手动设置的分布参数
+        frequency_method : str
+            排频方法: 'event_based'(场次排频), 'sliding_window'(滑动平均排频)
         """
         logger.info("="*80)
         logger.info("开始拟合P-III分布")
+        logger.info(f"排频方法: {frequency_method}")
         logger.info("="*80)
 
-        for duration, rainfall_event in self.rainfall_events.items():
-            logger.info(f"\n拟合 {duration}h 历时分布...")
+        if frequency_method == 'event_based':
+            # 场次排频方法
+            logger.info("使用场次排频方法")
+            for duration, rainfall_event in self.rainfall_events.items():
+                logger.info(f"\n拟合 {duration}h 历时分布...")
 
-            # 创建分布对象并拟合
-            dist = Pearson3Distribution()
-            dist.fit(rainfall_event.values, cs_cv_ratio=cs_cv_ratio, method=method)
+                # 获取该历时对应的分布参数
+                params_for_duration = None
+                if distribution_params:
+                    # 优先使用按历时设置的参数
+                    if 'duration_specific' in distribution_params and str(duration) in distribution_params['duration_specific']:
+                        params_for_duration = distribution_params['duration_specific'][str(duration)]
+                        logger.info(f"使用 {duration}h 专用参数: {params_for_duration}")
+                    # 其次使用统一参数
+                    elif any(key in distribution_params for key in ['X', 'Cv', 'Cs']):
+                        params_for_duration = {k: v for k, v in distribution_params.items() if k in ['X', 'Cv', 'Cs']}
+                        logger.info(f"使用统一参数: {params_for_duration}")
 
-            # 计算理论值用于检验
-            empirical_freq = rainfall_event.calculate_empirical_freq()
-            theoretical_values = []
+                # 创建分布对象并拟合
+                dist = Pearson3Distribution()
+                if params_for_duration:
+                    dist.fit(
+                        rainfall_event.values,
+                        cs_cv_ratio=cs_cv_ratio,
+                        method=method,
+                        X=params_for_duration.get('X'),
+                        Cv=params_for_duration.get('Cv'),
+                        Cs=params_for_duration.get('Cs')
+                    )
+                else:
+                    dist.fit(rainfall_event.values, cs_cv_ratio=cs_cv_ratio, method=method)
 
-            for P in empirical_freq:
-                X_p = dist.quantile(P)
-                theoretical_values.append(X_p)
+                # 计算理论值用于检验
+                empirical_freq = rainfall_event.calculate_empirical_freq()
+                observed_values = rainfall_event.values
 
-            theoretical_values = np.array(theoretical_values)
+                theoretical_values = []
 
-            # 拟合检验
-            gof = dist.compute_goodness_of_fit(rainfall_event.values, theoretical_values)
+                for P in empirical_freq:
+                    X_p = dist.quantile(P)
+                    theoretical_values.append(X_p)
 
-            logger.info(
-                f"统计参数: 均值={dist.mean:.1f}mm, "
-                f"Cv={dist.cv:.3f}, Cs={dist.cs:.3f}"
-            )
-            logger.info(
-                f"拟合检验: R={gof['R']:.3f}, "
-                f"RMSE={gof['RMSE']:.2f}mm ({gof['RMSE_percent']:.1f}%)"
-            )
+                theoretical_values = np.array(theoretical_values)
 
-            # 保存分布
-            self.distributions[duration] = dist
+                # 拟合检验
+                gof = dist.compute_goodness_of_fit(observed_values, theoretical_values)
 
-    def calculate_design_values(self, P_list):
+                logger.info(
+                    f"统计参数: 均值={dist.mean:.1f}mm, "
+                    f"Cv={dist.cv:.3f}, Cs={dist.cs:.3f}"
+                )
+                logger.info(
+                    f"拟合检验: R={gof['R']:.3f}, "
+                    f"RMSE={gof['RMSE']:.2f}mm ({gof['RMSE_percent']:.1f}%)"
+                )
+
+                # 保存分布(在循环内保存每个历时的分布)
+                self.distributions[duration] = dist
+
+        elif frequency_method == 'annual_max':
+            # 年最大值排频方法
+            logger.info("使用年最大值排频方法")
+            for duration, sliding_data in self.sliding_windows.items():
+                logger.info(f"\n拟合 {duration}h 历时分布...")
+
+                # 获取该历时对应的分布参数
+                params_for_duration = None
+                if distribution_params:
+                    # 优先使用按历时设置的参数
+                    if 'duration_specific' in distribution_params and str(duration) in distribution_params['duration_specific']:
+                        params_for_duration = distribution_params['duration_specific'][str(duration)]
+                        logger.info(f"使用 {duration}h 专用参数: {params_for_duration}")
+                    # 其次使用统一参数
+                    elif any(key in distribution_params for key in ['X', 'Cv', 'Cs']):
+                        params_for_duration = {k: v for k, v in distribution_params.items() if k in ['X', 'Cv', 'Cs']}
+                        logger.info(f"使用统一参数: {params_for_duration}")
+
+                # 创建分布对象并拟合
+                dist = Pearson3Distribution()
+                if params_for_duration:
+                    dist.fit(
+                        sliding_data.values,
+                        cs_cv_ratio=cs_cv_ratio,
+                        method=method,
+                        X=params_for_duration.get('X'),
+                        Cv=params_for_duration.get('Cv'),
+                        Cs=params_for_duration.get('Cs')
+                    )
+                else:
+                    dist.fit(sliding_data.values, cs_cv_ratio=cs_cv_ratio, method=method)
+
+                # 计算理论值用于检验
+                empirical_freq = sliding_data.calculate_empirical_freq()
+                observed_values = sliding_data.values
+
+                theoretical_values = []
+
+                for P in empirical_freq:
+                    X_p = dist.quantile(P)
+                    theoretical_values.append(X_p)
+
+                theoretical_values = np.array(theoretical_values)
+
+                # 拟合检验
+                gof = dist.compute_goodness_of_fit(observed_values, theoretical_values)
+
+                logger.info(
+                    f"统计参数: 均值={dist.mean:.1f}mm, "
+                    f"Cv={dist.cv:.3f}, Cs={dist.cs:.3f}"
+                )
+                logger.info(
+                    f"拟合检验: R={gof['R']:.3f}, "
+                    f"RMSE={gof['RMSE']:.2f}mm ({gof['RMSE_percent']:.1f}%)"
+                )
+
+                # 保存分布(在循环内保存每个历时的分布)
+                self.distributions[duration] = dist
+
+        else:
+            logger.error(f"不支持的排频方法: {frequency_method}")
+            return
+
+    def calculate_design_values(self, P_list, frequency_method='event_based'):
         """
         计算设计暴雨值
 
@@ -370,6 +491,8 @@ class FrequencyAnalyzer:
         -----------
         P_list : list of float
             设计频率列表,如 [0.01, 0.02, 0.05, 0.10]
+        frequency_method : str
+            排频方法: 'event_based'(场次排频), 'sliding_window'(滑动平均排频)
 
         Returns:
         --------
@@ -388,14 +511,10 @@ class FrequencyAnalyzer:
                 continue
 
             dist = self.distributions[duration]
-            rainfall_event = self.rainfall_events[duration]
 
             for P in P_list:
                 # 计算设计值
                 X_p = dist.quantile(P)
-
-                # 反查历史极值
-                closest_event = rainfall_event.find_closest_to(X_p)
 
                 # 重现期
                 T = 1.0 / P
@@ -405,7 +524,6 @@ class FrequencyAnalyzer:
                     'frequency_P': P,
                     'return_period_T': T,
                     'design_value': X_p,
-                    'closest_event': closest_event,
                     'distribution': {
                         'mean': dist.mean,
                         'cv': dist.cv,
@@ -422,3 +540,113 @@ class FrequencyAnalyzer:
                 )
 
         return design_results
+
+    def get_sliding_sum_data(self):
+        """
+        获取滑动求和数据，用于输出表格
+
+        Returns:
+        --------
+        pd.DataFrame or None
+            包含时间、降雨和各历时滑动求和的DataFrame，如果没有滑动窗口数据则返回None
+        """
+        # 检查是否有完整的滑动窗口数据
+        if not hasattr(self, 'all_sliding_windows') or not self.all_sliding_windows:
+            logger.warning("没有滑动窗口数据可用于输出")
+            return None
+
+        # 获取原始降雨数据
+        rainfall_data = self.rainfall_data
+        original_timestamps = rainfall_data.timestamps
+        original_values = rainfall_data.values
+
+        # 确定最大滑动窗口长度，用于对齐数据
+        max_duration = max(self.durations)
+
+        # 计算有效数据范围（考虑最长滑动窗口）
+        if max_duration <= len(original_timestamps):
+            # 从原始数据中截取与最长滑动窗口对应的时间范围
+            start_idx = 0
+            end_idx = len(original_timestamps) - max_duration + 1
+            valid_timestamps = original_timestamps[start_idx:end_idx]
+            valid_values = original_values[start_idx:end_idx]
+        else:
+            logger.warning("数据长度不足以计算滑动窗口")
+            return None
+
+        # 创建DataFrame
+        df_data = {
+            '时间': valid_timestamps,
+            '降雨(mm/h)': valid_values
+        }
+
+        # 为每个历时添加滑动累计降雨量列
+        for duration in sorted(self.durations):
+            if duration in self.all_sliding_windows:
+                sliding_data = self.all_sliding_windows[duration]
+
+                # 获取对应长度的滑动窗口值
+                if len(sliding_data.values) >= len(valid_timestamps):
+                    sliding_values = sliding_data.values[:len(valid_timestamps)]
+                else:
+                    # 如果滑动窗口数据较短，用NaN填充
+                    padding = np.full(len(valid_timestamps) - len(sliding_data.values), np.nan)
+                    sliding_values = np.concatenate([sliding_data.values, padding])
+
+                df_data[f'{duration}h累积降雨量(mm)'] = sliding_values
+            else:
+                # 如果没有该历时的数据，用NaN填充
+                df_data[f'{duration}h累积降雨量(mm)'] = np.full(len(valid_timestamps), np.nan)
+
+        return pd.DataFrame(df_data)
+
+    def get_sorted_sliding_data_by_duration(self):
+        """
+        获取按历时分组的排序滑动累积雨量数据
+
+        Returns:
+        --------
+        dict
+            键为历时，值为包含排序后的滑动累积雨量数据的DataFrame
+            每个DataFrame包含两列：时间、累积雨量(mm)
+            只包含累积雨量 > 1mm 的数据，按累积雨量从大到小排序
+        """
+        # 检查是否有完整的滑动窗口数据
+        if not hasattr(self, 'all_sliding_windows') or not self.all_sliding_windows:
+            logger.warning("没有滑动窗口数据可用于排序输出")
+            return {}
+
+        sorted_data_by_duration = {}
+
+        for duration in sorted(self.durations):
+            if duration not in self.all_sliding_windows:
+                logger.warning(f"没有{duration}h历时的滑动窗口数据")
+                continue
+
+            sliding_data = self.all_sliding_windows[duration]
+
+            # 获取原始降雨数据的时间戳
+            rainfall_data = self.rainfall_data
+            original_timestamps = rainfall_data.timestamps
+
+            # 创建DataFrame：时间和对应的累积雨量
+            df_data = {
+                '时间': sliding_data.timestamps,
+                '累积雨量(mm)': sliding_data.values
+            }
+
+            df = pd.DataFrame(df_data)
+
+            # 过滤：只保留累积雨量 > 1mm 的数据
+            df_filtered = df[df['累积雨量(mm)'] > 1.0].copy()
+
+            # 按累积雨量从大到小排序
+            df_sorted = df_filtered.sort_values('累积雨量(mm)', ascending=False).reset_index(drop=True)
+
+            if len(df_sorted) > 0:
+                sorted_data_by_duration[duration] = df_sorted
+                logger.info(f"✅ {duration}h历时排序数据生成完成，共{len(df_sorted)}条记录（>1mm）")
+            else:
+                logger.warning(f"⚠️ {duration}h历时没有超过1mm的累积雨量数据")
+
+        return sorted_data_by_duration
